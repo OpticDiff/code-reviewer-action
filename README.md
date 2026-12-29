@@ -43,6 +43,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      attestations: read
       pull-requests: write
     steps:
       - uses: actions/checkout@v4
@@ -59,7 +60,7 @@ jobs:
       - uses: OpticDiff/code-reviewer-action@v1
         with:
           model: qwen3:8b
-          extra-args: --api-url http://localhost:11434/v1
+          api-url: http://localhost:11434/v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 ```
@@ -84,6 +85,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      attestations: read
       id-token: write
       pull-requests: write
       security-events: write # required if uploading SARIF
@@ -119,7 +121,8 @@ Connect to any OpenAI-compatible server such as vLLM, TGI, or a model hosted on 
 - uses: OpticDiff/code-reviewer-action@v1
   with:
     model: meta-llama/Llama-3.3-70B-Instruct
-    extra-args: --api-url https://vllm.internal.example.com/v1 --api-key ${{ secrets.VLLM_API_KEY }}
+    api-url: https://vllm.internal.example.com/v1
+    api-key: ${{ secrets.VLLM_API_KEY }}
   env:
     GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 ```
@@ -134,7 +137,7 @@ Connect to any OpenAI-compatible server such as vLLM, TGI, or a model hosted on 
 - uses: OpticDiff/code-reviewer-action@v1
   with:
     model: custom-model
-    extra-args: --api-url https://code-reviewer-proxy-xyz.a.run.app/v1
+    api-url: https://code-reviewer-proxy-xyz.a.run.app/v1
   env:
     GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 ```
@@ -147,7 +150,8 @@ To use AWS Bedrock models (e.g. Anthropic Claude, Amazon Titan), point to an Ope
 - uses: OpticDiff/code-reviewer-action@v1
   with:
     model: bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0
-    extra-args: --api-url http://litellm-proxy.internal:4000/v1 --api-key ${{ secrets.LITELLM_API_KEY }}
+    api-url: http://litellm-proxy.internal:4000/v1
+    api-key: ${{ secrets.LITELLM_API_KEY }}
   env:
     GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 ```
@@ -171,18 +175,35 @@ To use AWS Bedrock models (e.g. Anthropic Claude, Amazon Titan), point to an Ope
 
 | Input | Description | Default | Required |
 |---|---|---|---|
-| `version` | `code-reviewer` binary version to install from releases | `0.12.0` | No |
+| `version` | `code-reviewer` release tag to install from releases (e.g. `v0.31.0` or `latest`) | `v0.31.0` | No |
+| `github-token` | GitHub token used for release lookup and `gh attestation verify` (requires `attestations: read` permission) | `${{ github.token }}` | No |
 | `model` | Model ID to use for analysis | `gemini-2.5-flash` | No |
+| `models` | Comma-separated models for multi-model consensus | `""` | No |
+| `consensus-threshold` | Minimum number of models that must agree on a finding in consensus mode | `""` | No |
 | `focus` | Review focus areas (`bugs`, `security`, `performance`, `style`, `docs`, `all`) | `all` | No |
 | `min-severity` | Minimum severity to report (`low`, `medium`, `high`, `critical`) | `low` | No |
+| `comment-mode` | Comment mode (`notes` or `discussions`) | `""` | No |
+| `cleanup-mode` | How to handle previous reviews (`delete` or `resolve`) | `""` | No |
+| `dismissal-mode` | What dismisses a HIGH/CRITICAL finding thread (`any` or `resolve_only`) | `""` | No |
+| `thinking-level` | Thinking level sent to the model (`minimal`, `low`, `medium`, or `high`) | `""` | No |
+| `agent` | Enable the agent refinement loop (`true` or `false`) | `false` | No |
+| `agent-scope` | Findings the agent loop examines (`all` or `high_severity_only`) | `""` | No |
+| `incremental` | Only review files changed in the latest push (`true` or `false`) | `false` | No |
+| `auto-approve` | Automatically approve the PR on a clean review (`true` or `false`) | `false` | No |
 | `sarif` | SARIF output file path. When set, SARIF report is generated and uploaded | `""` | No |
+| `sast` | GitLab SAST report output file path | `""` | No |
+| `audit-log` | Structured JSONL audit log output file path | `""` | No |
+| `api-url` | OpenAI-compatible API endpoint URL (e.g. Ollama, vLLM, LiteLLM) | `""` | No |
+| `api-key` | API key for OpenAI-compatible HTTP provider (passed via `REVIEW_API_KEY`) | `""` | No |
 | `platform-config` | Path, glob, or comma-separated platform config files (`.yaml`) | `""` | No |
 | `platform-review-md` | Path, glob, or comma-separated platform guideline files (`.md`) | `""` | No |
 | `profile` | Review profile: `platform`, `product`, or `all`. See [Dual-Review Architecture](https://github.com/OpticDiff/code-reviewer/blob/main/docs/PLATFORM-GOVERNANCE.md#dual-review-ci-architecture-platform-gate-vs-product-quality-review). | `""` | No |
 | `platform-model` | Model override for `--profile=platform` (e.g. `gemini-2.5-pro`) | `""` | No |
 | `product-model` | Model override for `--profile=product` (e.g. `gemini-2.5-flash`) | `""` | No |
 | `platform-visibility` | Platform findings visibility: `public` or `security-team-only` | `""` | No |
-| `extra-args` | Additional CLI flags passed directly to `code-reviewer` | `""` | No |
+| `extra-args` | Deprecated and removed for security (fails if set); use typed inputs instead | `""` | No |
+
+> **Required permissions:** Binary installation verifies SLSA build provenance with `gh attestation verify`. Workflows using this action must grant `contents: read` and `attestations: read` (plus `pull-requests: write` to post review comments and `security-events: write` when uploading SARIF).
 
 ---
 
@@ -195,21 +216,22 @@ Run multiple models in parallel and only post findings where models agree:
 ```yaml
 - uses: OpticDiff/code-reviewer-action@v1
   with:
-    extra-args: --models gemini-2.5-flash,claude-sonnet-4 --consensus-threshold 2
+    models: gemini-2.5-flash,claude-sonnet-4
+    consensus-threshold: "2"
   env:
     GOOGLE_CLOUD_PROJECT: ${{ secrets.GCP_PROJECT }}
     GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 ```
 
-### Incremental Review & PR Description Updates
+### Incremental Review
 
-Only review files modified in the latest push, and update the PR description with a concise summary:
+Only review files modified in the latest push:
 
 ```yaml
 - uses: OpticDiff/code-reviewer-action@v1
   with:
     model: gemini-2.5-flash
-    extra-args: --incremental --update-description
+    incremental: "true"
   env:
     GOOGLE_CLOUD_PROJECT: ${{ secrets.GCP_PROJECT }}
     GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
