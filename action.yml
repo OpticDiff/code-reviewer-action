@@ -8,13 +8,25 @@ branding:
 
 inputs:
   version:
-    description: 'code-reviewer version to install'
+    description: 'code-reviewer release tag to install (e.g. v0.31.0 or latest)'
     required: false
-    default: '0.12.0'
+    default: 'v0.31.0'
+  github-token:
+    description: 'GitHub token used for release lookup and artifact attestation verification'
+    required: false
+    default: ${{ github.token }}
   model:
     description: 'Model ID'
     required: false
     default: 'gemini-2.5-flash'
+  models:
+    description: 'Comma-separated models for multi-model consensus'
+    required: false
+    default: ''
+  consensus-threshold:
+    description: 'Minimum number of models that must agree on a finding in consensus mode'
+    required: false
+    default: ''
   focus:
     description: 'Review focus areas'
     required: false
@@ -23,8 +35,56 @@ inputs:
     description: 'Minimum severity'
     required: false
     default: 'low'
+  comment-mode:
+    description: 'Comment mode (notes or discussions)'
+    required: false
+    default: ''
+  cleanup-mode:
+    description: 'How to handle previous reviews (delete or resolve)'
+    required: false
+    default: ''
+  dismissal-mode:
+    description: 'What dismisses a HIGH/CRITICAL finding thread (any or resolve_only)'
+    required: false
+    default: ''
+  thinking-level:
+    description: 'Thinking level sent to the model: minimal, low, medium, or high'
+    required: false
+    default: ''
+  agent:
+    description: 'Enable the agent refinement loop to verify findings with repo tools (true or false)'
+    required: false
+    default: 'false'
+  agent-scope:
+    description: 'Findings the agent loop examines (all or high_severity_only)'
+    required: false
+    default: ''
+  incremental:
+    description: 'Only review files changed in the latest push (true or false)'
+    required: false
+    default: 'false'
+  auto-approve:
+    description: 'Automatically approve the PR on a clean review (true or false)'
+    required: false
+    default: 'false'
   sarif:
     description: 'SARIF output path (empty = disabled)'
+    required: false
+    default: ''
+  sast:
+    description: 'Write GitLab SAST report to this file path'
+    required: false
+    default: ''
+  audit-log:
+    description: 'Write structured JSONL audit log to this file path'
+    required: false
+    default: ''
+  api-url:
+    description: 'OpenAI-compatible API endpoint URL (e.g. Ollama, vLLM, LiteLLM)'
+    required: false
+    default: ''
+  api-key:
+    description: 'API key for OpenAI-compatible HTTP provider (passed via REVIEW_API_KEY)'
     required: false
     default: ''
   platform-config:
@@ -52,7 +112,7 @@ inputs:
     required: false
     default: ''
   extra-args:
-    description: 'Additional CLI flags'
+    description: 'Deprecated and removed for security; use typed inputs instead'
     required: false
     default: ''
 
@@ -64,9 +124,27 @@ runs:
       shell: bash
       env:
         INPUT_VERSION: ${{ inputs.version }}
+        GH_TOKEN: ${{ inputs.github-token || env.GITHUB_TOKEN }}
       run: |
-        VERSION="${INPUT_VERSION#v}"
-        TAG="v${VERSION}"
+        set -euo pipefail
+
+        TAG="${INPUT_VERSION}"
+        if [ "${TAG}" = "latest" ]; then
+          AUTH_ARGS=()
+          if [ -n "${GH_TOKEN:-}" ]; then
+            AUTH_ARGS=(-H "Authorization: Bearer ${GH_TOKEN}")
+          fi
+          TAG="$(curl --proto '=https' -sSfL "${AUTH_ARGS[@]}" https://api.github.com/repos/OpticDiff/code-reviewer/releases/latest | jq -r '.tag_name')"
+        else
+          TAG="v${TAG#v}"
+        fi
+
+        if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+          echo "::error::Invalid release tag: ${TAG}"
+          exit 1
+        fi
+
+        VERSION="${TAG#v}"
 
         case "${RUNNER_OS:-$(uname -s)}" in
           Linux|linux)
@@ -111,23 +189,35 @@ runs:
         cd "$TMP_DIR"
 
         echo "Downloading code-reviewer ${TAG} (${ARCHIVE_NAME})..."
-        curl -sSLf "$DOWNLOAD_URL" -o "$ARCHIVE_NAME"
-        curl -sSLf "$CHECKSUMS_URL" -o checksums.txt
+        curl --proto '=https' -sSfL "$DOWNLOAD_URL" -o "$ARCHIVE_NAME"
+        curl --proto '=https' -sSfL "$CHECKSUMS_URL" -o checksums.txt
 
         echo "Verifying checksum..."
-        if command -v sha256sum >/dev/null 2>&1; then
-          grep "$ARCHIVE_NAME" checksums.txt | sha256sum -c -
-        elif command -v shasum >/dev/null 2>&1; then
-          grep "$ARCHIVE_NAME" checksums.txt | shasum -a 256 -c -
-        else
-          echo "::warning::Neither sha256sum nor shasum is available; skipping checksum verification"
+        grep -F " ${ARCHIVE_NAME}" checksums.txt | awk -v f="${ARCHIVE_NAME}" '$2 == f || $2 == "*"f' > "${ARCHIVE_NAME}.sha256"
+        if [ ! -s "${ARCHIVE_NAME}.sha256" ]; then
+          echo "::error::Checksum entry not found for ${ARCHIVE_NAME}"
+          exit 1
         fi
+        if command -v sha256sum >/dev/null 2>&1; then
+          sha256sum -c "${ARCHIVE_NAME}.sha256"
+        elif command -v shasum >/dev/null 2>&1; then
+          shasum -a 256 -c "${ARCHIVE_NAME}.sha256"
+        else
+          echo "::error::Neither sha256sum nor shasum is available; refusing unverified binary"
+          exit 1
+        fi
+
+        echo "Verifying build provenance attestation..."
+        gh attestation verify "${ARCHIVE_NAME}" \
+          --repo OpticDiff/code-reviewer \
+          --signer-workflow OpticDiff/code-reviewer/.github/workflows/release.yml \
+          --source-ref "refs/tags/${TAG}"
 
         echo "Extracting ${ARCHIVE_NAME}..."
         if [ "$EXT" = "zip" ]; then
           unzip -q -o "$ARCHIVE_NAME" -d "$INSTALL_DIR"
         else
-          tar -xzf "$ARCHIVE_NAME" -C "$INSTALL_DIR"
+          tar --no-same-owner -xzf "$ARCHIVE_NAME" -C "$INSTALL_DIR"
         fi
 
         chmod +x "$INSTALL_DIR/code-reviewer"*
@@ -139,9 +229,23 @@ runs:
       shell: bash
       env:
         INPUT_MODEL: ${{ inputs.model }}
+        INPUT_MODELS: ${{ inputs.models }}
+        INPUT_CONSENSUS_THRESHOLD: ${{ inputs.consensus-threshold }}
         INPUT_FOCUS: ${{ inputs.focus }}
         INPUT_MIN_SEVERITY: ${{ inputs.min-severity }}
+        INPUT_COMMENT_MODE: ${{ inputs.comment-mode }}
+        INPUT_CLEANUP_MODE: ${{ inputs.cleanup-mode }}
+        INPUT_DISMISSAL_MODE: ${{ inputs.dismissal-mode }}
+        INPUT_THINKING_LEVEL: ${{ inputs.thinking-level }}
+        INPUT_AGENT: ${{ inputs.agent }}
+        INPUT_AGENT_SCOPE: ${{ inputs.agent-scope }}
+        INPUT_INCREMENTAL: ${{ inputs.incremental }}
+        INPUT_AUTO_APPROVE: ${{ inputs.auto-approve }}
         INPUT_SARIF: ${{ inputs.sarif }}
+        INPUT_SAST: ${{ inputs.sast }}
+        INPUT_AUDIT_LOG: ${{ inputs.audit-log }}
+        INPUT_API_URL: ${{ inputs.api-url }}
+        INPUT_API_KEY: ${{ inputs.api-key }}
         INPUT_PLATFORM_CONFIG: ${{ inputs.platform-config }}
         INPUT_PLATFORM_REVIEW_MD: ${{ inputs.platform-review-md }}
         INPUT_PROFILE: ${{ inputs.profile }}
@@ -150,6 +254,13 @@ runs:
         INPUT_PLATFORM_VISIBILITY: ${{ inputs.platform-visibility }}
         INPUT_EXTRA_ARGS: ${{ inputs.extra-args }}
       run: |
+        set -euo pipefail
+
+        if [ -n "$INPUT_EXTRA_ARGS" ]; then
+          echo "::error::extra-args has been removed for security; use typed inputs (api-url, models, consensus-threshold, incremental, etc.) instead."
+          exit 1
+        fi
+
         # Validate enum inputs.
         if [ -n "$INPUT_PROFILE" ]; then
           case "$INPUT_PROFILE" in
@@ -165,59 +276,42 @@ runs:
           esac
         fi
 
+        if [ -n "$INPUT_API_KEY" ]; then
+          export REVIEW_API_KEY="$INPUT_API_KEY"
+        fi
+
         ARGS=("--ci")
 
-        if [ -n "$INPUT_MODEL" ]; then
-          ARGS+=("--model" "$INPUT_MODEL")
-        fi
-
-        if [ -n "$INPUT_FOCUS" ]; then
-          ARGS+=("--focus" "$INPUT_FOCUS")
-        fi
-
-        if [ -n "$INPUT_MIN_SEVERITY" ]; then
-          ARGS+=("--min-severity" "$INPUT_MIN_SEVERITY")
-        fi
-
-        if [ -n "$INPUT_SARIF" ]; then
-          ARGS+=("--sarif" "$INPUT_SARIF")
-        fi
-
-        if [ -n "$INPUT_PLATFORM_CONFIG" ]; then
-          ARGS+=("--platform-config" "$INPUT_PLATFORM_CONFIG")
-        fi
-
-        if [ -n "$INPUT_PLATFORM_REVIEW_MD" ]; then
-          ARGS+=("--platform-review-md" "$INPUT_PLATFORM_REVIEW_MD")
-        fi
-
-        if [ -n "$INPUT_PROFILE" ]; then
-          ARGS+=("--profile" "$INPUT_PROFILE")
-        fi
-
-        if [ -n "$INPUT_PLATFORM_MODEL" ]; then
-          ARGS+=("--platform-model" "$INPUT_PLATFORM_MODEL")
-        fi
-
-        if [ -n "$INPUT_PRODUCT_MODEL" ]; then
-          ARGS+=("--product-model" "$INPUT_PRODUCT_MODEL")
-        fi
-
-        if [ -n "$INPUT_PLATFORM_VISIBILITY" ]; then
-          ARGS+=("--platform-visibility" "$INPUT_PLATFORM_VISIBILITY")
-        fi
-
-        if [ -n "$INPUT_EXTRA_ARGS" ]; then
-          eval "EXTRA_FLAGS=($INPUT_EXTRA_ARGS)"
-          ARGS+=("${EXTRA_FLAGS[@]}")
-        fi
+        [ -n "$INPUT_MODEL" ] && ARGS+=("--model" "$INPUT_MODEL")
+        [ -n "$INPUT_MODELS" ] && ARGS+=("--models" "$INPUT_MODELS")
+        [ -n "$INPUT_CONSENSUS_THRESHOLD" ] && ARGS+=("--consensus-threshold" "$INPUT_CONSENSUS_THRESHOLD")
+        [ -n "$INPUT_FOCUS" ] && ARGS+=("--focus" "$INPUT_FOCUS")
+        [ -n "$INPUT_MIN_SEVERITY" ] && ARGS+=("--min-severity" "$INPUT_MIN_SEVERITY")
+        [ -n "$INPUT_COMMENT_MODE" ] && ARGS+=("--comment-mode" "$INPUT_COMMENT_MODE")
+        [ -n "$INPUT_CLEANUP_MODE" ] && ARGS+=("--cleanup-mode" "$INPUT_CLEANUP_MODE")
+        [ -n "$INPUT_DISMISSAL_MODE" ] && ARGS+=("--dismissal-mode" "$INPUT_DISMISSAL_MODE")
+        [ -n "$INPUT_THINKING_LEVEL" ] && ARGS+=("--thinking-level" "$INPUT_THINKING_LEVEL")
+        [ "$INPUT_AGENT" = "true" ] && ARGS+=("--agent")
+        [ -n "$INPUT_AGENT_SCOPE" ] && ARGS+=("--agent-scope" "$INPUT_AGENT_SCOPE")
+        [ "$INPUT_INCREMENTAL" = "true" ] && ARGS+=("--incremental")
+        [ "$INPUT_AUTO_APPROVE" = "true" ] && ARGS+=("--auto-approve")
+        [ -n "$INPUT_SARIF" ] && ARGS+=("--sarif" "$INPUT_SARIF")
+        [ -n "$INPUT_SAST" ] && ARGS+=("--sast" "$INPUT_SAST")
+        [ -n "$INPUT_AUDIT_LOG" ] && ARGS+=("--audit-log" "$INPUT_AUDIT_LOG")
+        [ -n "$INPUT_API_URL" ] && ARGS+=("--api-url" "$INPUT_API_URL")
+        [ -n "$INPUT_PLATFORM_CONFIG" ] && ARGS+=("--platform-config" "$INPUT_PLATFORM_CONFIG")
+        [ -n "$INPUT_PLATFORM_REVIEW_MD" ] && ARGS+=("--platform-review-md" "$INPUT_PLATFORM_REVIEW_MD")
+        [ -n "$INPUT_PROFILE" ] && ARGS+=("--profile" "$INPUT_PROFILE")
+        [ -n "$INPUT_PLATFORM_MODEL" ] && ARGS+=("--platform-model" "$INPUT_PLATFORM_MODEL")
+        [ -n "$INPUT_PRODUCT_MODEL" ] && ARGS+=("--product-model" "$INPUT_PRODUCT_MODEL")
+        [ -n "$INPUT_PLATFORM_VISIBILITY" ] && ARGS+=("--platform-visibility" "$INPUT_PLATFORM_VISIBILITY")
 
         echo "Executing: code-reviewer ${ARGS[*]}"
-        code-reviewer "${ARGS[@]}"
+        exec code-reviewer "${ARGS[@]}"
 
     - name: Upload SARIF report
       if: ${{ inputs.sarif != '' }}
-      uses: github/codeql-action/upload-sarif@v3
+      uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
       continue-on-error: true
       with:
         sarif_file: ${{ inputs.sarif }}
