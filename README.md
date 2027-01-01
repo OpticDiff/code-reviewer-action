@@ -57,7 +57,7 @@ jobs:
           sleep 5
           ollama pull qwen3:8b
 
-      - uses: OpticDiff/code-reviewer-action@v1
+      - uses: OpticDiff/code-reviewer-action@v2
         with:
           model: qwen3:8b
           api-url: http://localhost:11434/v1
@@ -101,7 +101,7 @@ jobs:
           workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
           service_account: ${{ secrets.WIF_SA }}
 
-      - uses: OpticDiff/code-reviewer-action@v1
+      - uses: OpticDiff/code-reviewer-action@v2
         with:
           model: gemini-2.5-flash
           focus: all
@@ -118,7 +118,7 @@ Connect to any OpenAI-compatible server such as vLLM, TGI, or a model hosted on 
 
 #### vLLM / Internal Server
 ```yaml
-- uses: OpticDiff/code-reviewer-action@v1
+- uses: OpticDiff/code-reviewer-action@v2
   with:
     model: meta-llama/Llama-3.3-70B-Instruct
     api-url: https://vllm.internal.example.com/v1
@@ -134,7 +134,7 @@ Connect to any OpenAI-compatible server such as vLLM, TGI, or a model hosted on 
     workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
     service_account: ${{ secrets.WIF_SA }}
 
-- uses: OpticDiff/code-reviewer-action@v1
+- uses: OpticDiff/code-reviewer-action@v2
   with:
     model: custom-model
     api-url: https://code-reviewer-proxy-xyz.a.run.app/v1
@@ -147,7 +147,7 @@ Connect to any OpenAI-compatible server such as vLLM, TGI, or a model hosted on 
 To use AWS Bedrock models (e.g. Anthropic Claude, Amazon Titan), point to an OpenAI-compatible proxy such as [LiteLLM](https://github.com/BerriAI/litellm):
 
 ```yaml
-- uses: OpticDiff/code-reviewer-action@v1
+- uses: OpticDiff/code-reviewer-action@v2
   with:
     model: bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0
     api-url: http://litellm-proxy.internal:4000/v1
@@ -175,7 +175,7 @@ To use AWS Bedrock models (e.g. Anthropic Claude, Amazon Titan), point to an Ope
 
 | Input | Description | Default | Required |
 |---|---|---|---|
-| `version` | `code-reviewer` release tag to install from releases (e.g. `v0.31.0` or `latest`) | `v0.31.0` | No |
+| `version` | `code-reviewer` release tag to install from releases (e.g. `v2.0.0` or `latest`) | `v2.0.0` | No |
 | `github-token` | GitHub token used for release lookup and `gh attestation verify` (requires `attestations: read` permission) | `${{ github.token }}` | No |
 | `model` | Model ID to use for analysis | `gemini-2.5-flash` | No |
 | `models` | Comma-separated models for multi-model consensus | `""` | No |
@@ -214,7 +214,7 @@ To use AWS Bedrock models (e.g. Anthropic Claude, Amazon Titan), point to an Ope
 Run multiple models in parallel and only post findings where models agree:
 
 ```yaml
-- uses: OpticDiff/code-reviewer-action@v1
+- uses: OpticDiff/code-reviewer-action@v2
   with:
     models: gemini-2.5-flash,claude-sonnet-4
     consensus-threshold: "2"
@@ -228,7 +228,7 @@ Run multiple models in parallel and only post findings where models agree:
 Only review files modified in the latest push:
 
 ```yaml
-- uses: OpticDiff/code-reviewer-action@v1
+- uses: OpticDiff/code-reviewer-action@v2
   with:
     model: gemini-2.5-flash
     incremental: "true"
@@ -248,7 +248,7 @@ Enforce mandatory platform rules (e.g. security mandates, monotonic severity flo
     token: ${{ secrets.PLATFORM_REPO_TOKEN }} # required if private/internal
     path: .platform-central
 
-- uses: OpticDiff/code-reviewer-action@v1
+- uses: OpticDiff/code-reviewer-action@v2
   with:
     platform-config: ".platform-central/rules/*.yaml"
     platform-review-md: ".platform-central/GUIDELINES.md"
@@ -284,7 +284,7 @@ jobs:
           repository: my-org/platform-governance
           token: ${{ secrets.PLATFORM_REPO_TOKEN }}
           path: .platform-central
-      - uses: OpticDiff/code-reviewer-action@v1
+      - uses: OpticDiff/code-reviewer-action@v2
         with:
           profile: platform
           platform-model: gemini-2.5-pro
@@ -305,7 +305,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: OpticDiff/code-reviewer-action@v1
+      - uses: OpticDiff/code-reviewer-action@v2
         with:
           profile: product
           product-model: gemini-2.5-flash
