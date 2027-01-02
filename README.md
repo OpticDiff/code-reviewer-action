@@ -175,7 +175,7 @@ To use AWS Bedrock models (e.g. Anthropic Claude, Amazon Titan), point to an Ope
 
 | Input | Description | Default | Required |
 |---|---|---|---|
-| `version` | `code-reviewer` release tag to install from releases (e.g. `v2.0.0` or `latest`) | `v2.0.0` | No |
+| `version` | `code-reviewer` release tag to install from releases (e.g. `v2.0.1` or `latest`) | `v2.0.1` | No |
 | `github-token` | GitHub token used for release lookup and `gh attestation verify` (requires `attestations: read` permission) | `${{ github.token }}` | No |
 | `model` | Model ID to use for analysis | `gemini-2.5-flash` | No |
 | `models` | Comma-separated models for multi-model consensus | `""` | No |
